@@ -21436,6 +21436,297 @@ Return a plist with :killed-zmx and :killed-buffer."
       (should (equal pushes
                      '("π ⠇ Analyze CPU usage in emacs profiler report"))))))
 
+(defconst claude-code-ide-tests--omp-title-tails
+  (let (tails)
+    (dolist (sep '(">" "!" "✓" "✗" "⠋" "⠙"))
+      (push (concat " " sep) tails)
+      (push (concat " " sep " Alpha work") tails))
+    (append '(": Alpha work" "") (nreverse tails)))
+  "Every omp title tail after the brand: each separator with and
+without a label, the disabled `: label' form, and the bare brand.")
+
+(ert-deftest claude-code-ide-test-title-master-mode-brand-table ()
+  "Only the brand decides the report: `π◆' is on, `π' is off, others none."
+  (dolist (tail claude-code-ide-tests--omp-title-tails)
+    (should (eq (claude-code-ide--title-master-mode (concat "π◆" tail)) 'on))
+    (should (eq (claude-code-ide--title-master-mode (concat "π" tail)) 'off)))
+  (dolist (title '(nil "" "omp" "Another title" "◆ π > x" " π◆ > x"))
+    (should-not (claude-code-ide--title-master-mode title))))
+
+(defmacro claude-code-ide-tests--with-title-sessions (sessions &rest body)
+  "Run BODY with SESSIONS mapped to their own buffers.
+Each element of SESSIONS is (VAR CLI-TYPE).  BODY may call
+`title-in' with a session and a title to record it in that session's
+buffer.  `refreshes' and `saves' count manager refreshes and saves."
+  (declare (indent 1))
+  `(let* (,@(mapcar (lambda (spec)
+                      `(,(car spec) (claude-code-ide-session-create
+                                     :id ,(symbol-name (car spec))
+                                     :cli-type ,(cadr spec)
+                                     :buffer (generate-new-buffer " *title*"))))
+                    sessions)
+          (all (list ,@(mapcar #'car sessions)))
+          (refreshes 0)
+          (saves 0))
+     (defvar ghostel-title)
+     (unwind-protect
+         (cl-letf (((symbol-function 'claude-code-ide--session-for-buffer)
+                    (lambda (&optional buffer)
+                      (let ((buffer (or buffer (current-buffer))))
+                        (cl-find buffer all :key #'claude-code-ide-session-buffer))))
+                   ((symbol-function 'claude-code-ide-manager-refresh-all)
+                    (lambda () (cl-incf refreshes)))
+                   ((symbol-function 'claude-code-ide-manager--save-state)
+                    (lambda () (cl-incf saves))))
+           (cl-flet ((title-in (session title)
+                       (with-current-buffer (claude-code-ide-session-buffer session)
+                         (let ((ghostel-title title))
+                           (claude-code-ide--record-ghostel-title)))))
+             ,@body))
+       (dolist (session all)
+         (kill-buffer (claude-code-ide-session-buffer session))))))
+
+(ert-deftest claude-code-ide-test-title-master-mode-follows-omp-title ()
+  "An omp title with a brand sets master mode; others keep the last report.
+Only a change refreshes and saves the manager."
+  (claude-code-ide-tests--with-title-sessions ((omp 'omp))
+    (let (seen)
+      (dolist (title '("π > a" "π◆ > a" "π◆ ⠋ a" "Another title" "π > a"))
+        (title-in omp title)
+        (push (claude-code-ide-session-master-mode omp) seen))
+      (should (equal (nreverse seen) '(off on on on off)))
+      (should (= refreshes 3))
+      (should (= saves 3)))))
+
+(ert-deftest claude-code-ide-test-title-master-mode-ignores-other-agents ()
+  "A brand in another Agent's title is no report."
+  (claude-code-ide-tests--with-title-sessions ((claude 'claude) (unknown nil))
+    (title-in claude "π◆ > a")
+    (title-in unknown "π◆ > a")
+    (should-not (claude-code-ide-session-master-mode claude))
+    (should-not (claude-code-ide-session-master-mode unknown))
+    (should (= refreshes 0))))
+
+(ert-deftest claude-code-ide-test-title-master-mode-changes-only-its-session ()
+  "A title changes only the Session of the buffer that shows it."
+  (claude-code-ide-tests--with-title-sessions ((a 'omp) (b 'omp))
+    (title-in a "π > a")
+    (title-in b "π > b")
+    (title-in a "π◆ > a")
+    (should (eq (claude-code-ide-session-master-mode a) 'on))
+    (should (eq (claude-code-ide-session-master-mode b) 'off))))
+
+(ert-deftest claude-code-ide-test-title-agent-state-ignores-master-brand ()
+  "The master brand never changes the run state that a title reports."
+  (dolist (tail claude-code-ide-tests--omp-title-tails)
+    (should (equal (claude-code-ide-session-idle--title-agent-state
+                    (concat "π◆" tail))
+                   (claude-code-ide-session-idle--title-agent-state
+                    (concat "π" tail)))))
+  (should (eq (claude-code-ide-session-idle--title-agent-state "π◆ ! x")
+              'needs-input)))
+
+(ert-deftest claude-code-ide-test-manager-item-title-drops-master-brand ()
+  "The master brand leaves the same title line as the plain brand.
+The disabled `π: label' form keeps its brand as text, so it is skipped."
+  (let ((claude-code-ide--sessions (make-hash-table :test 'equal))
+        (tails (cl-remove-if (lambda (tail) (string-prefix-p ":" tail))
+                             claude-code-ide-tests--omp-title-tails)))
+    (cl-loop for tail in tails
+             for index from 0
+             do (claude-code-ide--put-session
+                 (claude-code-ide-session-create
+                  :id (format "m%d" index) :title (concat "π◆" tail)))
+             (claude-code-ide--put-session
+              (claude-code-ide-session-create
+               :id (format "p%d" index) :title (concat "π" tail))))
+    (cl-flet ((title-of (key)
+                (claude-code-ide-manager--item-title
+                 (make-claude-code-ide-manager-item :session-key key))))
+      (cl-loop for index below (length tails)
+               do (should (equal (title-of (format "m%d" index))
+                                 (title-of (format "p%d" index))))))))
+
+(defun claude-code-ide-tests--render-master-row (marked slot gutter face &optional host)
+  "Return one rendered manager row for a stub item.
+MARKED sets `master-mode', SLOT is the row label, GUTTER the gutter glyph,
+FACE the row face, and HOST adds a flat-view `[HOST]' name prefix."
+  (let ((item (make-claude-code-ide-manager-item
+               :session-key "row" :directory "/tmp/p/"
+               :display-name (if host (format "[%s] main" host) "main")
+               :host host :master-mode marked))
+        (claude-code-ide-manager-show-session-titles nil)
+        (claude-code-ide-manager-show-session-order t)
+        (claude-code-ide-manager--current-session-key nil))
+    (cl-letf (((symbol-function 'claude-code-ide-manager--marker-gutter)
+               (lambda (_item)
+                 (concat gutter (make-string (- 2 (string-width gutter)) ?\s))))
+              ((symbol-function 'claude-code-ide-manager--row-face)
+               (lambda (&rest _) face))
+              ((symbol-function 'claude-code-ide-manager--scope-active-session-key)
+               #'ignore))
+      (with-temp-buffer
+        (claude-code-ide-manager--insert-item '(:type global) item slot)
+        (buffer-string)))))
+
+(defun claude-code-ide-tests--face-attr (faces attribute)
+  "Return the first specified ATTRIBUTE in FACES, a face or a face list."
+  (cl-loop for face in (ensure-list faces)
+           for value = (face-attribute face attribute nil t)
+           unless (eq value 'unspecified) return value))
+
+(defconst claude-code-ide-tests--master-gutters
+  (list "" "?" claude-code-ide-manager--bell-glyph claude-code-ide-manager--pin-glyph)
+  "Gutter glyphs of every width that a row can carry.")
+
+(ert-deftest claude-code-ide-test-manager-master-mark-keeps-columns ()
+  "The mark takes only the separator cell: label, name, and columns stay."
+  (dolist (slot '(1 10 "A" nil))
+    (dolist (gutter claude-code-ide-tests--master-gutters)
+      (let* ((plain (claude-code-ide-tests--render-master-row nil slot gutter nil))
+             (marked (claude-code-ide-tests--render-master-row t slot gutter nil))
+             (diffs (cl-loop for index below (length plain)
+                             unless (eq (aref plain index) (aref marked index))
+                             collect index))
+             (name-at (lambda (row)
+                        (text-property-any
+                         0 (length row) 'claude-code-ide-manager-session-name-start t row))))
+        (should (= (length plain) (length marked)))
+        (should (= (length diffs) 1))
+        (should (memq (aref plain (car diffs)) '(?. ?-)))
+        (should (eq (aref marked (car diffs)) ?◆))
+        (should (= (funcall name-at plain) (funcall name-at marked)))
+        (should (= (string-width (substring plain 0 (funcall name-at plain)))
+                   (string-width (substring marked 0 (funcall name-at marked)))))))))
+
+(ert-deftest claude-code-ide-test-manager-master-mark-keeps-row-background ()
+  "The mark colors the glyph and name and keeps each state background."
+  (let ((master-fg (face-attribute 'claude-code-ide-manager-master-face :foreground)))
+    (dolist (face '(claude-code-ide-manager-current-session-face
+                    claude-code-ide-manager-attention-session-face
+                    claude-code-ide-manager-done-session-face
+                    claude-code-ide-manager-idle-session-face
+                    claude-code-ide-manager-working-session-face
+                    nil))
+      (let* ((row (claude-code-ide-tests--render-master-row t 1 "" face))
+             (glyph (string-match "◆" row))
+             (name (string-match "main" row)))
+        (dolist (pos (list glyph name (+ name 3)))
+          (let ((faces (get-text-property pos 'face row)))
+            (should (equal (claude-code-ide-tests--face-attr faces :foreground)
+                           master-fg))
+            (should (equal (claude-code-ide-tests--face-attr faces :background)
+                           (and face (claude-code-ide-tests--face-attr
+                                      face :background))))))))))
+
+(ert-deftest claude-code-ide-test-manager-master-mark-skips-host-prefix ()
+  "A flat-view host prefix keeps its own face; only the name is colored."
+  (let* ((row (claude-code-ide-tests--render-master-row t 1 "" nil "box"))
+         (prefix (string-match "\\[box\\]" row))
+         (name (string-match "main" row)))
+    (should (eq (get-text-property prefix 'face row)
+                'claude-code-ide-manager-host-face))
+    (should (eq (get-text-property (+ prefix 4) 'face row)
+                'claude-code-ide-manager-host-face))
+    (should (equal (claude-code-ide-tests--face-attr
+                    (get-text-property name 'face row) :foreground)
+                   (face-attribute 'claude-code-ide-manager-master-face :foreground)))))
+
+(ert-deftest claude-code-ide-test-manager-unmarked-row-has-no-master-mark ()
+  "An unmarked row shows no glyph and no master face."
+  (dolist (slot '(1 "A" nil))
+    (let ((row (claude-code-ide-tests--render-master-row nil slot "" nil)))
+      (should-not (string-search "◆" row))
+      (should-not
+       (cl-loop for pos below (length row)
+                thereis (memq 'claude-code-ide-manager-master-face
+                              (ensure-list (get-text-property pos 'face row))))))))
+
+(defun claude-code-ide-tests--pin-order-rows ()
+  "Return each editor row as (TEXT KEY MARKED), with MARKED from `display'."
+  (save-excursion
+    (goto-char (point-min))
+    (let (rows)
+      (while (not (eobp))
+        (when (looking-at "\\( *[0-9]+\\)\\. ")
+          (let ((dot (match-end 1)))
+            (push (list (buffer-substring-no-properties
+                         (line-beginning-position) (line-end-position))
+                        (claude-code-ide-manager--pin-order-row-key)
+                        (equal (get-text-property dot 'display) "◆"))
+                  rows)))
+        (forward-line 1))
+      (nreverse rows))))
+
+(defmacro claude-code-ide-tests--with-pin-order-editor (marked grouping &rest body)
+  "Render a three-row pin-order editor with MARKED keys and GROUPING, run BODY."
+  (declare (indent 2))
+  `(with-temp-buffer
+     (claude-code-ide-manager-pin-order-mode)
+     (setq-local claude-code-ide-manager--pin-order-scope '(:type global)
+                 claude-code-ide-manager--pin-order-snapshot
+                 '(("one" . "same") ("two" . "same") ("three" . "last"))
+                 claude-code-ide-manager--pin-order-grouping ,grouping
+                 claude-code-ide-manager--pin-order-marked ,marked)
+     (claude-code-ide-manager--render-pin-order-editor
+      claude-code-ide-manager--pin-order-snapshot)
+     ,@body))
+
+(ert-deftest claude-code-ide-test-manager-pin-order-mark-keeps-row-text ()
+  "A marked editor row has the same text and shows `◆' only on its dot."
+  (let ((grouped (let ((groups (make-hash-table :test 'equal)))
+                   (dolist (key '("one" "two" "three"))
+                     (puthash key '(dir "/p/") groups))
+                   (list :groups groups
+                         :headings (list (list '(dir "/p/") "p" "/p/" nil))))))
+    (dolist (grouping (list nil grouped))
+      (let ((plain (claude-code-ide-tests--with-pin-order-editor nil grouping
+                     (buffer-substring-no-properties (point-min) (point-max)))))
+        (claude-code-ide-tests--with-pin-order-editor '("two") grouping
+          (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                         plain))
+          (should (equal (mapcar (lambda (row) (nth 2 row))
+                                 (claude-code-ide-tests--pin-order-rows))
+                         '(nil t nil))))))))
+
+(ert-deftest claude-code-ide-test-manager-pin-order-mark-follows-moved-row ()
+  "Moving and renumbering keeps the mark on its own Session."
+  (claude-code-ide-tests--with-pin-order-editor '("two") nil
+    (goto-char (point-min))
+    (dolist (move (list #'claude-code-ide-manager-pin-order-move-up
+                        #'claude-code-ide-manager-pin-order-move-down
+                        #'claude-code-ide-manager-pin-order-move-down
+                        #'claude-code-ide-manager-pin-order-move-up))
+      (goto-char (point-min))
+      (re-search-forward "^ *[0-9]+\\. " nil t)
+      (while (not (equal (claude-code-ide-manager--pin-order-row-key) "two"))
+        (forward-line 1))
+      (funcall move)
+      (let ((rows (claude-code-ide-tests--pin-order-rows)))
+        (should (equal (mapcar (lambda (row) (string-to-number (car row))) rows)
+                       '(1 2 3)))
+        (dolist (row rows)
+          (should (eq (nth 2 row) (equal (nth 1 row) "two"))))))))
+
+(ert-deftest claude-code-ide-test-manager-pin-order-mark-validates-like-plain ()
+  "Validation reads a marked editor the same as a plain one."
+  (claude-code-ide-tests--reset-manager-state)
+  (let ((sessions (mapcar (lambda (id) (claude-code-ide-session-create :id id))
+                          '("one" "two" "three"))))
+    (claude-code-ide-manager--set-scope-items
+     '(:type global)
+     (mapcar (lambda (id) (make-claude-code-ide-manager-item
+                           :session-key id :display-name id))
+             '("one" "two" "three")))
+    (cl-letf (((symbol-function 'claude-code-ide-manager--live-sessions)
+               (lambda () sessions)))
+      (should (equal (claude-code-ide-tests--with-pin-order-editor '("two") nil
+                       (claude-code-ide-manager-pin-order-move-down)
+                       (claude-code-ide-manager--validate-pin-order-editor))
+                     (claude-code-ide-tests--with-pin-order-editor nil nil
+                       (claude-code-ide-manager-pin-order-move-down)
+                       (claude-code-ide-manager--validate-pin-order-editor)))))))
+
 (ert-deftest claude-code-ide-test-remote-project-identity ()
   "Remote project identity must neither merge hosts nor access files."
   (let ((file-name-handler-alist
@@ -22066,6 +22357,106 @@ default, so the default must not track the last saved value."
       (should item)
       (should (equal (claude-code-ide-manager-item-host item) "host"))
       (should-not (claude-code-ide-manager-item-live-p item)))))
+
+(ert-deftest claude-code-ide-test-manager-master-mode-round-trips ()
+  "Saved state keeps both master flags in every combination."
+  (dolist (master '(nil t))
+    (dolist (mode '(nil t))
+      (let ((restored
+             (claude-code-ide-manager--deserialize-item
+              (read (prin1-to-string
+                     (claude-code-ide-manager--serialize-item
+                      (make-claude-code-ide-manager-item
+                       :session-key "k" :directory "/tmp/p/" :display-name "p"
+                       :master master :master-mode mode)))))))
+        (should (eq (claude-code-ide-manager-item-master restored) master))
+        (should (eq (claude-code-ide-manager-item-master-mode restored) mode))))))
+
+(ert-deftest claude-code-ide-test-manager-master-mode-survives-restart-and-reattach ()
+  "A disconnected row keeps its saved mark until the Session reports again.
+For each saved mark and each report after reattach (none, off, on), the
+report wins and no report keeps the saved mark."
+  (dolist (saved '(nil t))
+    (dolist (report '(nil off on))
+      (let* ((claude-code-ide--sessions (make-hash-table :test #'equal))
+             (claude-code-ide-manager--scope-state (make-hash-table :test #'equal))
+             (claude-code-ide-manager--layouts (make-hash-table :test #'equal))
+             (claude-code-ide-manager--items nil)
+             (claude-code-ide-manager-persist-state t)
+             (claude-code-ide-manager--persisted-state
+              (copy-tree claude-code-ide-manager--empty-persisted-state))
+             (persist--test-store (make-hash-table :test 'eq))
+             (persist--test-defaults (make-hash-table :test 'eq))
+             (scope '(:type global))
+             (make-session
+              (lambda (mode)
+                (claude-code-ide-session-create
+                 :id "kept" :host "host" :zmx-name "agent"
+                 :directory "/remote/project" :cli-type 'omp :order 1
+                 :master-mode mode))))
+        (claude-code-ide-manager--remember-session
+         (funcall make-session (if saved 'on 'off)))
+        (claude-code-ide-manager--reset-state)
+        (claude-code-ide-manager--load-state)
+        (let ((item (claude-code-ide-manager--item-by-session-key scope "kept")))
+          (should-not (claude-code-ide-manager-item-live-p item))
+          (should (eq (claude-code-ide-manager--item-marked-p item) saved)))
+        (should (eq (claude-code-ide-manager-item-master-mode
+                     (claude-code-ide-manager--make-item
+                      scope (funcall make-session report)))
+                    (pcase report ('on t) ('off nil) (_ saved))))))))
+
+(ert-deftest claude-code-ide-test-manager-master-mode-missing-key-reads-nil ()
+  "A row saved before this feature has no `:master-mode' and no mark."
+  (let ((item (claude-code-ide-manager--deserialize-item
+               '(:session-key "k" :directory "/tmp/p/" :display-name "p"))))
+    (should item)
+    (should-not (claude-code-ide-manager-item-master-mode item))))
+
+(ert-deftest claude-code-ide-test-manager-master-mode-saved-on-title-change ()
+  "A brand change saves the row's new mark, with no sidebar open.
+A repeat of the same title saves nothing."
+  (let* ((claude-code-ide--sessions (make-hash-table :test #'equal))
+         (claude-code-ide-manager--scope-state (make-hash-table :test #'equal))
+         (claude-code-ide-manager--layouts (make-hash-table :test #'equal))
+         (claude-code-ide-manager--items nil)
+         (claude-code-ide-manager-persist-state t)
+         (claude-code-ide-manager--persisted-state
+          (copy-tree claude-code-ide-manager--empty-persisted-state))
+         (persist--test-store (make-hash-table :test 'eq))
+         (persist--test-defaults (make-hash-table :test 'eq))
+         (buffer (generate-new-buffer " *title*"))
+         (session (claude-code-ide-session-create
+                   :id "kept" :host "host" :zmx-name "agent" :buffer buffer
+                   :directory "/remote/project" :cli-type 'omp :order 1))
+         (records nil)
+         (record (lambda (&rest _)
+                   (push (claude-code-ide-manager--serialize-state) records)))
+         (saved-mode
+          (lambda ()
+            (let ((items (plist-get (cdr (assoc "global" (plist-get (car records) :scopes)))
+                                    :items)))
+              (plist-get (cl-find "kept" items
+                                  :key (lambda (row) (plist-get row :session-key))
+                                  :test #'equal)
+                         :master-mode)))))
+    (defvar ghostel-title)
+    (claude-code-ide-manager--remember-session session)
+    (advice-add 'claude-code-ide-manager--save-state :before record)
+    (unwind-protect
+        (cl-letf (((symbol-function 'claude-code-ide--session-for-buffer)
+                   (lambda (&optional _) session)))
+          (with-current-buffer buffer
+            (pcase-dolist (`(,title ,mode ,count)
+                           '(("π◆ > x" t 1) ("π◆ > x" t 1)
+                             ("π > x" nil 2) ("π > x" nil 2)
+                             ("Another title" nil 2) ("π◆ ⠋ x" t 3)))
+              (let ((ghostel-title title))
+                (claude-code-ide--record-ghostel-title))
+              (should (= (length records) count))
+              (should (eq (funcall saved-mode) mode)))))
+      (advice-remove 'claude-code-ide-manager--save-state record)
+      (kill-buffer buffer))))
 
 (ert-deftest claude-code-ide-test-remote-stale-cleanup-cannot-remove-new-owner ()
   "An old sentinel or buffer hook cannot remove a later attachment."
@@ -23863,6 +24254,46 @@ An entry without it gives none, even with the same name and directory."
             (should (eq (claude-code-ide-session-master
                          (claude-code-ide--live-session-for-target host name))
                         (equal role (claude-code-ide-tests--label "master"))))))))))
+
+(ert-deftest claude-code-ide-test-manager-master-mark-in-grouped-view ()
+  "Both dispatchers show the mark, and master mode moves no row.
+The Master Session sits alone under `Master'.  A Project Session in
+master mode stays in its Project group.  Only these two rows show `◆'."
+  (claude-code-ide-tests--with-priority-sessions
+      '(("m" idle nil nil nil "/tmp/group-a/")
+        ("a" idle nil nil nil "/tmp/group-a/")
+        ("b" idle nil nil nil "/tmp/group-b/"))
+    (setf (claude-code-ide-session-master (cdr (assoc "m" sessions))) t)
+    (setf (claude-code-ide-session-master-mode (cdr (assoc "a" sessions))) 'on)
+    (puthash "global" '(:view grouped) claude-code-ide-manager--scope-state)
+    (cl-letf (((symbol-function 'claude-code-ide-manager--local-group-metadata) #'ignore))
+      (claude-code-ide-manager-refresh-items scope)
+      (claude-code-ide-manager--render scope))
+    (let (lines)
+      (with-current-buffer (claude-code-ide-manager--get-buffer scope)
+        (goto-char (point-min))
+        (while (not (eobp))
+          (let ((text (thing-at-point 'line t)))
+            (push (cond ((get-text-property (point) 'claude-code-ide-manager-group-heading)
+                         (list 'heading (string-trim text) (string-search "◆" text)))
+                        ((get-text-property (point) 'claude-code-ide-manager-session-key)
+                         (list (get-text-property (point) 'claude-code-ide-manager-session-key)
+                               nil (string-search "◆" text))))
+                  lines))
+          (forward-line 1)))
+      (setq lines (delq nil (nreverse lines)))
+      (should (equal (butlast (car lines)) '(heading "Master")))
+      (should (equal (car (nth 1 lines)) (session-key "m")))
+      (should (eq (car (nth 2 lines)) 'heading))
+      (should (> (cl-position (session-key "a") lines :key #'car :test #'equal) 2))
+      (should-not (equal (claude-code-ide-manager--group-key
+                          (claude-code-ide-manager--item-by-session-key
+                           scope (session-key "a")))
+                         '(master)))
+      (dolist (line lines)
+        (should (eq (and (nth 2 line) t)
+                    (and (member (car line) (list (session-key "m") (session-key "a")))
+                         t)))))))
 
 (ert-deftest claude-code-ide-test-manager-master-section ()
   "Master rows sit under one `Master' heading before every Project group.

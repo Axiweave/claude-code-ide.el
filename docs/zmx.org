@@ -266,6 +266,15 @@ With =claude-code-ide-intake-mode= on, Emacs shows one message for each held Lau
 Run =M-x claude-code-ide-intake-confirm=, choose the Launch, read its full prompt, and answer yes to start it or no to refuse it.
 The question uses only the minibuffer, so the selected window does not change.
 
+An Oh My Pi Session in master mode (=/master=) brands its terminal title =π◆= in place of =π=.
+Emacs reads this brand only for an omp Session, and it gets the mode from this brand only.
+The manager row of such a Session, and the row of the Master Session, show =◆= in the cell after the slot label (=1◆= in place of =1.=) and a violet name.
+The face is =claude-code-ide-manager-master-face=. It sets only the foreground, so the row keeps the background of its state.
+The pin-order editor shows the same mark.
+A Session in master mode stays in its Project group. Only the Master Session goes under the =Master= heading.
+A disconnected row keeps its last mark after an Emacs restart, until the Session reports again.
+Limit: an omp extension that sets its own title, or a native title, hides the brand, so Emacs keeps the last known mark.
+
 * Detach and Stop
 
 These actions do not mean the same thing:

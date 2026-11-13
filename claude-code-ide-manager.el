@@ -48,6 +48,8 @@
 (declare-function claude-code-ide-session-host "claude-code-ide" (session))
 (declare-function claude-code-ide-session-group-metadata "claude-code-ide" (session))
 (declare-function claude-code-ide-session-cli-type "claude-code-ide" (session))
+(declare-function claude-code-ide-session-master "claude-code-ide" (session))
+(declare-function claude-code-ide-session-master-mode "claude-code-ide" (session))
 (declare-function claude-code-ide-session--companion-shell-live-p
                   "claude-code-ide-session" (buffer))
 (declare-function claude-code-ide-session--create-companion-shell
@@ -451,6 +453,14 @@ not set `:extend', because the row status faces extend to paint a
 full-width row and this line must not read as a row."
   :group 'claude-code-ide-manager)
 
+(defface claude-code-ide-manager-master-face
+  '((t :foreground "#c792ea"))
+  "Face for the mark of a Session that dispatches work.
+It colors the `◆' glyph and the row name of a Session in omp master
+mode and of the Master Session.  It sets only the foreground, so the
+row keeps the background of its state face."
+  :group 'claude-code-ide-manager)
+
 (defconst claude-code-ide-manager--bell-glyph "🔔"
   ;; NOTE: Some fonts render this emoji taller than surrounding fixed-pitch
   ;; text, which can make manager rows look uneven. Keep the current glyph for
@@ -493,7 +503,8 @@ render two cells wide, which breaks gutter alignment.")
   zmx-name
   cli-type
   group-metadata
-  master)
+  master
+  master-mode)
 
 (defvar claude-code-ide-manager--items nil
   "Current manager items.")
@@ -1389,6 +1400,9 @@ Skip commands inside the minibuffer.  A top-level command such as
 (defvar-local claude-code-ide-manager--pin-order-grouping nil
   "Captured group identities, fixed headings, and baseline flat Session IDs.")
 
+(defvar-local claude-code-ide-manager--pin-order-marked nil
+  "Session IDs whose editor row shows the master mark.")
+
 (defvar-local claude-code-ide-manager--pin-order-return-window nil
   "Content window replaced by the current pin-order buffer.")
 
@@ -1627,7 +1641,8 @@ under the ESC prefix, so iterate that sub-keymap."
                          (claude-code-ide-manager-item-group-metadata item)
                          (claude-code-ide-manager-item-host item)
                          (claude-code-ide-manager-item-directory item))
-        :master (claude-code-ide-manager-item-master item)))
+        :master (claude-code-ide-manager-item-master item)
+        :master-mode (claude-code-ide-manager-item-master-mode item)))
 
 (defun claude-code-ide-manager--deserialize-item (data)
   "Convert persisted DATA into an item, rejecting invalid remote metadata."
@@ -1666,7 +1681,8 @@ under the ESC prefix, so iterate that sub-keymap."
        :live-p (and (null host) (plist-get data :live-p))
        :group-metadata (claude-code-ide-manager--valid-group-metadata
                         (plist-get data :group-metadata) host directory)
-       :master (and (plist-get data :master) t)))))
+       :master (and (plist-get data :master) t)
+       :master-mode (and (plist-get data :master-mode) t)))))
 
 (defun claude-code-ide-manager--persistable-layout (layout)
   "Return LAYOUT without memory-only companion identity."
@@ -2092,6 +2108,12 @@ Return non-nil when any key was cleared."
                       most-positive-fixnum)
        :group-metadata group-metadata
        :master (claude-code-ide-session-master session)
+       ;; With no report yet, keep the row's saved mark (FR-015).
+       :master-mode (pcase (claude-code-ide-session-master-mode session)
+                      ('on t)
+                      ('off nil)
+                      (_ (and existing
+                              (claude-code-ide-manager-item-master-mode existing))))
        :live-p t))))
 
 
@@ -2768,12 +2790,13 @@ This mirrors mouse hover text for keyboard navigation in the manager."
 title of one no-break space would otherwise read as text.")
 
 (defconst claude-code-ide-manager--title-prefix-regexp
-  "\\`\\(?:[>*π✳✻⠀-⣿] +\\)*\\(?:[>*π✳✻⠀-⣿]\\'\\)?"
+  "\\`\\(?:\\(?:π◆\\|[>*π✳✻⠀-⣿]\\) +\\)*\\(?:\\(?:π◆\\|[>*π✳✻⠀-⣿]\\)\\'\\)?"
   "Leading agent status glyphs a terminal title carries before its text.
 A CLI prefixes its title with a glyph for itself and one for its state,
 for example \"π > \" when waiting and \"π ⠋ \" when working.  Each glyph
 is one character followed by a space, so the text after the last such
-pair is the title the user wrote.  A glyph with no text after it is a
+pair is the title the user wrote.  The omp master-mode brand \"π◆\" is
+the one two-character glyph.  A glyph with no text after it is a
 prefix too, so a title of glyphs alone leaves nothing.
 
 The set holds only glyphs a CLI uses as status chrome: the Pi and Claude
@@ -2806,7 +2829,10 @@ of its own."
   (setq claude-code-ide-manager--pin-order-snapshot
         (claude-code-ide-manager--pin-order-item-names
          items claude-code-ide-manager--pin-order-view)
-        claude-code-ide-manager--pin-order-grouping nil)
+        claude-code-ide-manager--pin-order-grouping nil
+        claude-code-ide-manager--pin-order-marked
+        (mapcar #'claude-code-ide-manager-item-session-key
+                (cl-remove-if-not #'claude-code-ide-manager--item-marked-p items)))
   (when (eq claude-code-ide-manager--pin-order-view 'grouped)
     (let ((groups (make-hash-table :test 'equal))
           (names (claude-code-ide-manager--group-headings items))
@@ -2837,7 +2863,9 @@ of its own."
   (format "%5d." index))
 
 (defun claude-code-ide-manager--render-pin-order-editor (snapshot)
-  "Render ordered SNAPSHOT rows with captured project headings."
+  "Render ordered SNAPSHOT rows with captured project headings.
+A marked row keeps its `N.' text, so the row parsers do not change; the
+dot only displays as the master glyph."
   (let ((inhibit-read-only t)
         (groups (plist-get claude-code-ide-manager--pin-order-grouping :groups))
         (headings (plist-get claude-code-ide-manager--pin-order-grouping :headings)))
@@ -2857,12 +2885,21 @@ of its own."
                     start (+ start (length host) 2)
                     (list 'face face 'font-lock-face face)))))
              (insert (claude-code-ide-manager--pin-order-number index) " ")
-             (let ((name-start (point)))
+             (let ((name-start (point))
+                   (marked (member session-key claude-code-ide-manager--pin-order-marked)))
+               (when marked
+                 (put-text-property
+                  (- name-start 2) (1- name-start) 'display
+                  (propertize "◆" 'face 'claude-code-ide-manager-master-face)))
                (insert name)
                (add-text-properties
                 name-start (point)
-                (list 'claude-code-ide-manager-session-key session-key
-                      'rear-nonsticky '(claude-code-ide-manager-session-key))))
+                (append
+                 (list 'claude-code-ide-manager-session-key session-key
+                       'rear-nonsticky '(claude-code-ide-manager-session-key))
+                 (when marked
+                   (list 'face 'claude-code-ide-manager-master-face
+                         'font-lock-face 'claude-code-ide-manager-master-face)))))
              (insert "\n"))
     (goto-char (or (text-property-not-all
                     (point-min) (point-max) 'claude-code-ide-manager-session-key nil)
@@ -2890,9 +2927,11 @@ of its own."
       (while (< (point) (point-max))
         (unless (or (looking-at-p "^$")
                     (get-text-property (point) 'claude-code-ide-manager-group-heading))
-          (unless (looking-at " *[0-9]+\\.")
+          (unless (looking-at "\\( *[0-9]+\\)\\.")
             (user-error "Cannot renumber malformed row %d" index))
-          (replace-match (claude-code-ide-manager--pin-order-number index) t t)
+          ;; Replace only the digits, so a marked dot keeps its glyph.
+          (replace-match (substring (claude-code-ide-manager--pin-order-number index) 0 -1)
+                         t t nil 1)
           (setq index (1+ index)))
         (forward-line 1)))))
 
@@ -3167,6 +3206,12 @@ get nil.  A letter label names a row only: no hotkey reaches it."
     (cond ((< n 26) (string (+ ?A n)))
           ((< (setq n (- n 26)) 676) (string (+ ?A (/ n 26)) (+ ?A (% n 26)))))))
 
+(defun claude-code-ide-manager--item-marked-p (item)
+  "Return non-nil when ITEM's row shows the master mark.
+The Master Session and a Session in omp master mode both dispatch work."
+  (or (claude-code-ide-manager-item-master item)
+      (claude-code-ide-manager-item-master-mode item)))
+
 (defun claude-code-ide-manager--insert-item (scope item slot &optional grouped-label)
   "Insert ITEM with SLOT in SCOPE, optionally using GROUPED-LABEL.
 Reserve one active-marker cell and two status-marker cells before SLOT."
@@ -3177,7 +3222,9 @@ Reserve one active-marker cell and two status-marker cells before SLOT."
                  (or (claude-code-ide-manager--scope-active-session-key scope)
                      claude-code-ide-manager--current-session-key)))
          (title (and claude-code-ide-manager-show-session-titles
-                     (claude-code-ide-manager--item-title item))))
+                     (claude-code-ide-manager--item-title item)))
+         (marked (claude-code-ide-manager--item-marked-p item))
+         mark-start name-from name-end)
     (insert (if current-p
                 (propertize
                  "▌" 'display
@@ -3186,12 +3233,18 @@ Reserve one active-marker cell and two status-marker cells before SLOT."
               " "))
     (insert (claude-code-ide-manager--marker-gutter item))
     (insert (propertize " " 'display '(space :align-to 3)))
-    (insert (cond ((numberp slot) (format "%2d." slot))
-                  (slot (format "%2s." slot))
-                  (t " - ")))
-    (insert " ")
+    ;; The master mark takes the separator cell after the label, so no
+    ;; column moves.
+    (insert (cond ((numberp slot) (format "%2d" slot))
+                  (slot (format "%2s" slot))
+                  (t " ")))
+    (setq mark-start (point))
+    (insert (cond (marked "◆") (slot ".") (t "-")))
+    (insert (if slot " " "  "))
     (let ((name-start (point)))
       (insert (claude-code-ide-manager--item-visible-name item grouped-label) "\n")
+      (setq name-from name-start
+            name-end (1- (point)))
       (when-let* ((host (and (null grouped-label)
                              (claude-code-ide-manager-item-host item)))
                   (prefix (format "[%s]" host))
@@ -3199,7 +3252,8 @@ Reserve one active-marker cell and two status-marker cells before SLOT."
                   ((<= end (1- (point))))
                   ((equal (buffer-substring-no-properties name-start end) prefix)))
         (put-text-property name-start end
-                           'face 'claude-code-ide-manager-host-face))
+                           'face 'claude-code-ide-manager-host-face)
+        (setq name-from end))
       (put-text-property name-start (min (1+ name-start) (1- (point)))
                          'claude-code-ide-manager-session-name-start t))
     (add-text-properties
@@ -3231,6 +3285,12 @@ Reserve one active-marker cell and two status-marker cells before SLOT."
       (when-let* ((face (claude-code-ide-manager--row-face
                          scope session-key)))
         (list 'face face))))
+    (when marked
+      (add-face-text-property mark-start (1+ mark-start)
+                              'claude-code-ide-manager-master-face)
+      (when (< name-from name-end)
+        (add-face-text-property name-from name-end
+                                'claude-code-ide-manager-master-face)))
     (when title
       (let ((title-start (point)))
         (insert (propertize " " 'display '(space :align-to 7)) title "\n")

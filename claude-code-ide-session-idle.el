@@ -622,12 +622,13 @@ working.  ORIG-FN always runs and handles the batch."
 
 (defun claude-code-ide-session-idle--title-agent-state (title)
   "Return the agent state that omp encodes in TITLE, or nil.
-omp writes `π SEP label', or `π SEP' without a label.  SEP `!' means
-`needs-input', `✓' `done', `✗' `failed', `>' `idle', and any other single
-glyph (spinner frame or static `:') `working'.  A disabled run state
-writes `π: label', which carries no state."
+omp writes `π SEP label', or `π SEP' without a label; in master mode
+the brand is `π◆' instead of `π'.  SEP `!' means `needs-input', `✓'
+`done', `✗' `failed', `>' `idle', and any other single glyph (spinner
+frame or static `:') `working'.  A disabled run state writes
+`π: label', which carries no state."
   (when (and (stringp title)
-             (string-match "\\`π \\(.\\)\\(?: \\|\\'\\)" title))
+             (string-match "\\`π◆? \\(.\\)\\(?: \\|\\'\\)" title))
     (pcase (match-string 1 title)
       ("!" 'needs-input)
       ("✓" 'done)

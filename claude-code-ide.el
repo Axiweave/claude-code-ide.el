@@ -354,9 +354,11 @@ master that `claude-code-ide-master' opens always does."
 (defvar claude-code-ide--cli-available nil
   "Whether Claude Code CLI is available and detected.")
 
+;; `master-mode' is `on' or `off' from the omp title brand, or nil before
+;; the Session reports it; see `claude-code-ide--title-master-mode'.
 (cl-defstruct (claude-code-ide-session
                (:constructor claude-code-ide-session-create))
-  id directory process buffer cli-type cli-session-id order created-at last-accessed-at custom-name title zmx-name pid host group-metadata master)
+  id directory process buffer cli-type cli-session-id order created-at last-accessed-at custom-name title zmx-name pid host group-metadata master master-mode)
 
 (defvar claude-code-ide--sessions (make-hash-table :test #'equal)
   "Live sessions keyed by generated session ID.")
@@ -827,12 +829,22 @@ matches."
           (setq found buffer))))
     (and (buffer-live-p found) found)))
 
+(defun claude-code-ide--title-master-mode (title)
+  "Return the master-mode report that omp encodes in TITLE, or nil.
+omp brands its title `π◆' in master mode and `π' otherwise, so the
+result is `on' or `off'.  Any other TITLE, nil included, is no report."
+  (when (stringp title)
+    (cond ((string-prefix-p "π◆" title) 'on)
+          ((string-prefix-p "π" title) 'off))))
 
 (defun claude-code-ide--record-ghostel-title (&rest _args)
   "Store the current Ghostel title on its live session.
 For a local zmx-backed session, mirror a changed title to a zmx
 `title' label so `zmx list' shows it in terminals.  A remote
-session's title stays local and never contacts either side's zmx."
+session's title stays local and never contacts either side's zmx.
+For an omp session, a title with a brand also sets its `master-mode'.
+A change updates the manager items, saves them, and refreshes the
+manager, so a saved row keeps the mark even with no sidebar open."
   (when-let* ((session (claude-code-ide--session-for-buffer)))
     (let ((old (claude-code-ide-session-title session)))
       (setf (claude-code-ide-session-title session) ghostel-title)
@@ -840,7 +852,17 @@ session's title stays local and never contacts either side's zmx."
                                  (claude-code-ide-session-zmx-name session))))
         (unless (equal (claude-code-ide-zmx--title-value ghostel-title)
                        (claude-code-ide-zmx--title-value old))
-          (claude-code-ide-zmx-set-title zmx-name ghostel-title))))))
+          (claude-code-ide-zmx-set-title zmx-name ghostel-title))))
+    (when-let* (((eq (claude-code-ide-session-cli-type session) 'omp))
+                (mode (claude-code-ide--title-master-mode ghostel-title))
+                ((not (eq mode (claude-code-ide-session-master-mode session)))))
+      (setf (claude-code-ide-session-master-mode session) mode)
+      (let ((key (claude-code-ide-session-id session)))
+        (dolist (item (claude-code-ide-manager--all-items))
+          (when (equal key (claude-code-ide-manager-item-session-key item))
+            (setf (claude-code-ide-manager-item-master-mode item) (eq mode 'on)))))
+      (claude-code-ide-manager--save-state)
+      (claude-code-ide-manager-refresh-all))))
 
 (defun claude-code-ide--record-ghostel-directory ()
   "Move this Ghostel buffer's Session to the directory it just reported.
