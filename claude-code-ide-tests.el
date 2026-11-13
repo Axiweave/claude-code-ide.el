@@ -23900,7 +23900,9 @@ clears.  Rule 3: the option decides."
         (parent-name "cci-omp-p-pppppp"))
     (dolist (host '(nil "host-a"))
       (dolist (origin '(none "master" "api"))
-        (dolist (parent '(none master plain))
+        ;; live-*: the parent is an attached Session.  listed-*: the parent
+        ;; is only an unattached entry of the same zmx listing.
+        (dolist (parent '(none live-master live-plain listed-master listed-plain))
           (dolist (pending '(none same other))
             (dolist (option '(t nil))
               (ert-info ((format "host %s origin %s parent %s pending %s option %s"
@@ -23923,23 +23925,32 @@ clears.  Rule 3: the option decides."
                                            ""
                                          (concat "\tcci-parent="
                                                  (claude-code-ide-tests--label parent-name)))))
-                         (blocked (or (equal origin "master") (eq parent 'master)))
+                         (parent-line (concat "name=" parent-name "\tpid=3\tstart_dir=/srv/p\tcmd=omp"
+                                              (if (eq parent 'listed-master)
+                                                  (concat "\tcci-role="
+                                                          (claude-code-ide-tests--label "master"))
+                                                "")))
+                         (lines (if (memq parent '(listed-master listed-plain))
+                                    (list parent-line line)
+                                  (list line)))
+                         (blocked (or (equal origin "master")
+                                      (memq parent '(live-master listed-master))))
                          ;; The table of contracts/emacs-master.md "Switch rule".
                          (expected (cond (blocked nil)
                                          ((eq pending 'same) t)
                                          (t option))))
-                    (unless (eq parent 'none)
+                    (when (memq parent '(live-master live-plain))
                       (claude-code-ide--put-session
                        (claude-code-ide-session-create
                         :id parent-name :zmx-name parent-name :host host
                         :directory "/srv/p" :cli-type 'omp
-                        :master (eq parent 'master))))
+                        :master (eq parent 'live-master))))
                     (if host
                         (progn
                           (claude-code-ide--adopt-spawned-session host name)
-                          (reply (concat line "\n")))
+                          (reply (mapconcat (lambda (l) (concat l "\n")) lines "")))
                       (cl-letf (((symbol-function 'claude-code-ide-zmx-list-sessions)
-                                 (lambda () (list (claude-code-ide-zmx--parse-list-line line)))))
+                                 (lambda () (mapcar #'claude-code-ide-zmx--parse-list-line lines))))
                         (claude-code-ide--adopt-spawned-session nil name)))
                     (should (equal created (list (list host name))))
                     (should (equal switched (and expected (list name))))

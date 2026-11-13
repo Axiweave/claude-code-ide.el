@@ -338,9 +338,9 @@ When an Oh My Pi Session announces a Sibling Session it spawned, or
 `claude-code-ide-adopt-session' names a Session, Emacs attaches it.
 When non-nil, Emacs then switches the current frame to it.  When
 nil, the selected window keeps its buffer.  The Master Session rules
-in `claude-code-ide--spawn-switch-p' come first: a Worker Session never
-gets the focus, and the master that `claude-code-ide-master' opens
-always does."
+in `claude-code-ide--spawn-switch-p' come first: a Worker Session and a
+Session that the Master Session spawned never get the focus, and the
+master that `claude-code-ide-master' opens always does."
   :type 'boolean
   :group 'claude-code-ide)
 
@@ -2774,21 +2774,28 @@ EMACS-HOST is nil for this machine.  `claude-code-ide--spawn-switch-p'
 clears it when it allows the switch to that Session.  An adopt of
 that Session that ends with no live Session also clears it.")
 
-(defun claude-code-ide--spawn-switch-p (entry host name)
+(defun claude-code-ide--spawn-switch-p (entry host name sessions)
   "Return non-nil when Emacs switches to the Session NAME on HOST.
 Emacs asks this when it attaches the Session.
-ENTRY is the zmx entry of the Session.  The first rule that matches wins:
+ENTRY is the zmx entry of the Session.  SESSIONS is the zmx listing of
+HOST that ENTRY came from.  The first rule that matches wins:
 1. A Worker Session of the Master Session (label `cci-origin' is
-   `master'), or a Sibling Session that a live Master Session on HOST
-   spawned (label `cci-parent' names it), never gets the focus.
+   `master'), or a Sibling Session whose label `cci-parent' names a
+   Master Session on HOST, never gets the focus.  That parent is a live
+   master Session, or an entry of SESSIONS with label `cci-role'
+   `master', so an unattached master counts too.
 2. The Master Session that `claude-code-ide-master' waits for gets the
    focus once.  This clears `claude-code-ide--master-open-pending'.
 3. Otherwise, follow `claude-code-ide-switch-on-spawn'."
   (cond
    ((equal (claude-code-ide--zmx-label entry "cci-origin") "master") nil)
-   ((when-let* ((parent (claude-code-ide--zmx-label entry "cci-parent"))
-                (session (claude-code-ide--live-session-for-target host parent)))
-      (claude-code-ide-session-master session))
+   ((when-let* ((parent (claude-code-ide--zmx-label entry "cci-parent")))
+      (if-let* ((session (claude-code-ide--live-session-for-target host parent)))
+          (claude-code-ide-session-master session)
+        (seq-some (lambda (other)
+                    (and (equal (plist-get other :name) parent)
+                         (equal (claude-code-ide--zmx-label other "cci-role") "master")))
+                  sessions)))
     nil)
    ((equal (cons host name) claude-code-ide--master-open-pending)
     (setq claude-code-ide--master-open-pending nil)
@@ -2805,7 +2812,7 @@ Log a missing entry or an error instead of signaling."
                                      sessions)))
           (progn
             (claude-code-ide--attach-zmx-entries entries)
-            (when-let* (((claude-code-ide--spawn-switch-p (car entries) host name))
+            (when-let* (((claude-code-ide--spawn-switch-p (car entries) host name sessions))
                         (session (claude-code-ide--live-session-for-target host name)))
               (claude-code-ide-manager-switch-to-session
                (claude-code-ide-session-id session))))
