@@ -66,9 +66,9 @@
                   "claude-code-ide" (&optional buffer))
 (declare-function claude-code-ide--format-insertion "claude-code-ide" (body))
 (declare-function claude-code-ide-session-cli-type "claude-code-ide" (session))
-(declare-function claude-code-ide-zmx--package-name-p "claude-code-ide-zmx" (name))
+(declare-function claude-code-ide-zmx--valid-name-p "claude-code-ide-zmx" (name))
 (declare-function claude-code-ide--adopt-spawned-session "claude-code-ide"
-                  (host name &optional on-done))
+                  (host name &optional on-done parent))
 
 (defgroup claude-code-ide-session nil
   "Session support for Claude Code IDE."
@@ -681,12 +681,17 @@ Both visits run later, outside Ghostel's native VT callback."
   "Attach the Sibling Session NAME that this Oh My Pi Session announced.
 Ghostel calls this inside its VT parser, so only check the caller and
 NAME here and schedule `claude-code-ide--adopt-spawned-session' with
-the Session's host.  Return nil."
+the Session's host and zmx name.  The adopt step attaches NAME only
+when its `cci-parent' label is that zmx name.  Terminal text cannot
+set a zmx label, so a fake announcement can attach only a child that
+this Session spawned.
+Return nil."
   (when-let* ((session (claude-code-ide--session-for-buffer))
               ((eq (claude-code-ide-session-cli-type session) 'omp))
-              ((claude-code-ide-zmx--package-name-p name)))
+              (parent (claude-code-ide-session-zmx-name session))
+              ((claude-code-ide-zmx--valid-name-p name)))
     (run-at-time 0 nil #'claude-code-ide--adopt-spawned-session
-                 (claude-code-ide-session-host session) name))
+                 (claude-code-ide-session-host session) name nil parent))
   nil)
 
 (with-eval-after-load 'ghostel

@@ -47,6 +47,7 @@ These facts come from the current code and from a zmx 0.8.1 test on the scratch 
 
 - **Decision**: Add `claude-code-ide-zmx--package-name-p`. It is `claude-code-ide-zmx--valid-name-p` plus a prefix check on `claude-code-ide-zmx-session-prefix`. The handler calls it before it schedules work.
 - **Rationale**: FR-011 needs "a valid package name". The package has no such check today.
+- **Amendment (2026-11-13)**: A shell wrapper can name A, for example `zsh-omp-…`, and omp gives B the same prefix, so the prefix check refused real children. The handler now checks only `claude-code-ide-zmx--valid-name-p`. The adopt step attaches B only when B's `cci-parent` label (FR-006) is A's zmx name. Terminal text cannot set that label. `claude-code-ide-adopt-session` keeps the prefix check, because it has no parent to compare.
 
 ### D4. FR-021 needs no package change
 

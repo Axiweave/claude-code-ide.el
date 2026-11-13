@@ -16,14 +16,14 @@ ESC ] 52 ; e ; "claude-code-ide-session-spawn-announce" SP "<B zmx name>" ESC \
 
 Inside the VT parser, the handler MUST:
 
-1. Return nil unless `claude-code-ide--session-for-buffer` gives a live session whose CLI type is `omp`.
-2. Return nil unless `claude-code-ide-zmx--package-name-p` accepts NAME.
-3. Schedule `run-at-time 0` with A's host and NAME, then return. It MUST NOT call zmx or attach inline.
+1. Return nil unless `claude-code-ide--session-for-buffer` gives a live session whose CLI type is `omp` and that has a zmx name.
+2. Return nil unless `claude-code-ide-zmx--valid-name-p` accepts NAME. NAME needs no package prefix, because a shell wrapper can name A.
+3. Schedule `run-at-time 0` with A's host, NAME, and A's zmx name as PARENT, then return. It MUST NOT call zmx or attach inline.
 
 The timer MUST:
 
 1. List zmx on A's host. A local Session uses `claude-code-ide--zmx-adoptable-sessions`. A remote Session uses `claude-code-ide-zmx-discover-remote` with `claude-code-ide--remote-discovery-callback`.
-2. Keep only the entry whose `:name` is NAME. When none is left, log the reason and stop. This covers a session that is gone and a session that is already attached.
+2. Keep only the entry whose `:name` is NAME and whose `cci-parent` label is PARENT. When none is left, log the reason and stop. This covers a session that is gone, a session that is already attached, and a session that another parent made. Terminal text cannot set a zmx label, so a fake announcement can attach only a child of A.
 3. Call `claude-code-ide--attach-zmx-entries` with that one entry. It rejects an unknown `:cmd` or a bad `:start_dir`.
 4. When `claude-code-ide-switch-on-spawn` is non-nil and `claude-code-ide--live-session-for-target` finds B, call `claude-code-ide-manager-switch-to-session`.
 

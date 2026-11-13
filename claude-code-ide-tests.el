@@ -18037,7 +18037,8 @@ not pull another Session's prompt into itself."
       (should-not sent))))
 
 (ert-deftest claude-code-ide-test-session-spawn-announce-schedules-adopt ()
-  "Test that a valid announcement only schedules the adopt step with the Session's host."
+  "A valid announcement only schedules the adopt step with the Session's host and zmx name.
+The name needs no package prefix: a shell wrapper may have named the parent."
   (should (require 'claude-code-ide-session nil t))
   (claude-code-ide-tests--with-editor-handoff-session "omp" sent
     (let (scheduled)
@@ -18045,17 +18046,18 @@ not pull another Session's prompt into itself."
                  (lambda (&rest args) (push args scheduled)))
                 ((symbol-function 'claude-code-ide--session-for-buffer)
                  (lambda (&optional _)
-                   (claude-code-ide-session-create :id "a" :cli-type 'omp :host "box")))
+                   (claude-code-ide-session-create :id "a" :cli-type 'omp :host "box"
+                                                   :zmx-name "zsh-omp-a-aaaaaa")))
                 ((symbol-function 'claude-code-ide-zmx-list-sessions)
                  (lambda () (ert-fail "The handler listed zmx inline")))
                 ((symbol-function 'claude-code-ide-zmx-discover-remote)
                  (lambda (&rest _) (ert-fail "The handler listed zmx inline")))
                 ((symbol-function 'claude-code-ide--adopt-spawned-session)
                  (lambda (&rest _) (ert-fail "The handler adopted inline"))))
-        (should-not (claude-code-ide-session-spawn-announce "cci-omp-proj-abc123")))
+        (should-not (claude-code-ide-session-spawn-announce "zsh-omp-b-bbbbbb")))
       (should (equal scheduled
                      '((0 nil claude-code-ide--adopt-spawned-session
-                          "box" "cci-omp-proj-abc123"))))
+                          "box" "zsh-omp-b-bbbbbb" nil "zsh-omp-a-aaaaaa"))))
       (should-not sent))))
 
 (ert-deftest claude-code-ide-test-session-editor-visit-failure-cancels-and-kills ()
@@ -23300,6 +23302,23 @@ SWITCHED, the Session keys passed to the manager switch."
         (should (equal switched (and switch '("cci-omp-b-bbbbbb"))))
         (should (eq (selected-window) window))
         (should (eq (window-buffer window) buffer))))))
+
+(ert-deftest claude-code-ide-test-adopt-spawned-session-requires-parent-label ()
+  "With a parent, the adopt step attaches only the entry whose `cci-parent' is that parent.
+An entry with another parent or no parent label stays unattached, so
+printed text that imitates an announcement cannot attach another Session."
+  (let ((parent "zsh-omp-a-aaaaaa"))
+    (dolist (case `((,parent . t) ("zsh-omp-other-cccccc" . nil) (nil . nil)))
+      (claude-code-ide-tests--with-spawn-adoption
+        (let ((entry (claude-code-ide-zmx--parse-list-line
+                      (concat "name=zsh-omp-b-bbbbbb\tpid=1\tstart_dir=/tmp/b\tcmd=omp"
+                              (if (car case)
+                                  (concat "\tcci-parent=" (base64url-encode-string (car case) t))
+                                "")))))
+          (cl-letf (((symbol-function 'claude-code-ide-zmx-list-sessions)
+                     (lambda () (list entry))))
+            (claude-code-ide--adopt-spawned-session nil "zsh-omp-b-bbbbbb" nil parent))
+          (should (equal created (and (cdr case) '((nil "zsh-omp-b-bbbbbb"))))))))))
 
 (ert-deftest claude-code-ide-test-adopt-spawned-session-skips-unknown-or-attached ()
   "The adopt step attaches nothing for an unknown command or an attached name."

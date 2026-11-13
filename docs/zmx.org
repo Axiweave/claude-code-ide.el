@@ -123,10 +123,12 @@ ESC ] 52 ; e ; "claude-code-ide-session-spawn-announce" "NAME" ESC \
 #+end_src
 
 Ghostel passes the announcement to =claude-code-ide-session-spawn-announce=.
-Emacs accepts it only in a live Oh My Pi Session buffer, and only for a name that starts with =claude-code-ide-zmx-session-prefix=.
-Emacs then lists zmx on the parent's host and attaches the named Session through the normal attach path.
+Emacs accepts it only in a live Oh My Pi Session buffer that has a zmx name, and only for a valid zmx name.
+The name needs no =claude-code-ide-zmx-session-prefix=: a shell wrapper may have named the parent (for example =zsh-omp-proj-abc123=), and omp gives the child the same prefix.
+Emacs then lists zmx on the parent's host and attaches the named Session through the normal attach path, but only when its =cci-parent= label is the parent's zmx name.
+omp sets that label when it creates the child, and terminal text cannot set it, so a fake announcement can attach only a child of that parent.
 A remote parent must be on a host in =claude-code-ide-remote-hosts=.
-Emacs writes one log line and attaches nothing when the name is not listed, is already attached, or runs an unknown command.
+Emacs writes one log line and attaches nothing when the name is not listed, has another parent, is already attached, or runs an unknown command.
 
 When =claude-code-ide-switch-on-spawn= is non-nil (the default), Emacs switches to the new Session.
 Set it to nil to keep the selected window.

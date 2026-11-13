@@ -107,7 +107,7 @@ Session A runs on a remote host. The user runs the spawn command there. omp crea
 
 - **No Emacs attached to A.** omp still creates B and shows B's name in A. The announcement reaches no Emacs. The user can attach B later through the existing attach commands.
 - **Two Emacs instances attached to A.** Each one gets the announcement. Each one attaches B once. One Emacs never attaches B twice.
-- **Announcement text in ordinary output.** A file that A prints can contain the same escape sequence. Emacs acts only on an announcement in a live owned omp Session buffer. Emacs attaches only a zmx session that exists, that has a valid package name, and that runs a known Agent command. Emacs never runs a command because of the announcement.
+- **Announcement text in ordinary output.** A file that A prints can contain the same escape sequence. Emacs acts only on an announcement in a live owned omp Session buffer. Emacs attaches only a zmx session that exists, that has a valid zmx name, whose recorded parent is A, and that runs a known Agent command. Emacs never runs a command because of the announcement.
 - **Reattach to A.** A reattach does not repeat old announcements. A Session that the user removed or detached does not come back.
 - **A outside zmx.** A has no zmx name, so B could get no parent link and the remove command could never end B. omp refuses every spawn mode with a message that names the reason, and creates nothing (FR-020).
 - **B fails to start.** omp shows the zmx error in A, sends no announcement, and leaves no zmx session behind.
@@ -138,7 +138,7 @@ Session A runs on a remote host. The user runs the spawn command there. omp crea
 - **FR-002**: omp MUST expose the spawn tool to the model only inside a spawn window. The window opens when the command runs. It MUST close at the first spawn call (success or failure), at a Session switch, or at the end of a turn that neither calls the spawn tool nor asks the FR-003 question. Other tool calls, for example file reads before a handoff, MUST leave the window open. When the window closes, omp MUST restore the previous tool set.
 - **FR-003**: The model MUST choose one of four spawn modes from the user's request: fresh, fork, fork with handoff, or handoff summary. When the request does not make the mode clear, the model MUST ask the user one question through omp's `ask` tool before it spawns. The spawn window stays open until the user answers. Exception: when `ask.enabled` is off, the model MUST pick the most likely mode and ask no question.
 - **FR-004**: In fresh mode, B MUST start with a new conversation and an opening prompt that the model writes from the request. B MUST start work on that prompt at once.
-- **FR-005**: omp MUST create B in a new zmx session on A's host, with a name that the package recognizes as an omp Session. The creation MUST NOT inherit A's zmx session name or name prefix, and MUST NOT report state for A's Emacs buffer.
+- **FR-005**: omp MUST create B in a new zmx session on A's host, with a name that the package recognizes as an omp Session. The name is `<prefix>omp-<directory>-<random>`, where the prefix is A's zmx name before its first `omp-`. B MUST NOT inherit A's `ZMX_SESSION` or `ZMX_SESSION_PREFIX` environment, and MUST NOT report state for A's Emacs buffer.
 - **FR-006**: omp MUST record, at creation, the zmx name of the parent Session on B's zmx session. No result travels back from B to A, and A does not wait for B.
 - **FR-007**: In fork mode, B MUST start with a copy of A's whole conversation, with the same result as `/fork`, and MUST wait for the user. In fork-with-handoff mode, B MUST start with the same copy plus one new message: a handoff note that the model writes from the request. B MUST start work on that note at once. In handoff-summary mode, B MUST start with a new conversation whose first message is a summary that omp writes from A's conversation. In every mode, A's own conversation and context MUST stay unchanged. A summary step MUST NOT compact A in place, as `/handoff` does today.
 - **FR-008**: After a successful creation, omp MUST write one announcement to A's terminal with B's zmx name, and MUST show B's name in A. Emacs reads B's directory from zmx, not from the announcement.
@@ -150,7 +150,7 @@ Session A runs on a remote host. The user runs the spawn command there. omp crea
 **Spawn (Emacs package)**
 
 - **FR-010**: The package MUST accept a spawn announcement only in a live owned omp Session buffer, and MUST do no slow work inside the terminal parser.
-- **FR-011**: Before it attaches, the package MUST confirm on the announcing Session's host that B exists, that B has a valid package name, and that B runs a known Agent command. For a remote host, the host MUST be in the approved host list.
+- **FR-011**: Before it attaches, the package MUST confirm on the announcing Session's host that B exists, that B has a valid zmx name, that B's recorded parent (FR-006) is the announcing Session's zmx name, and that B runs a known Agent command. For a remote host, the host MUST be in the approved host list. B's name needs no package prefix, because a shell wrapper can name A. Terminal text cannot set the recorded parent.
 - **FR-012**: The package MUST attach B through the existing zmx attach path, with the same result as a manual attach, and MUST NOT attach B twice in one Emacs.
 - **FR-013**: The package MUST provide a user option that selects whether a spawn switches to B. The default MUST switch to B. With the option off, the package MUST add the row and leave the selected window and buffer as they were.
 
@@ -183,7 +183,7 @@ Session A runs on a remote host. The user runs the spawn command there. omp crea
 - **SC-001**: From the spawn command to a visible, usable B buffer takes zero manual steps in Emacs, for local and for remote Sessions.
 - **SC-002**: With the default option, B appears and has focus within 5 seconds after the model confirms the spawn on a local host.
 - **SC-003**: In 10 spawns, every B is attached exactly once per attached Emacs, and no reattach of A adds a row or a buffer.
-- **SC-004**: Printed text that contains a fake announcement starts zero processes and attaches zero sessions that do not pass FR-011.
+- **SC-004**: Printed text that contains a fake announcement starts zero processes and attaches zero sessions whose recorded parent is not the announcing Session.
 - **SC-005**: After a removal, zero processes and zero zmx sessions of the target remain, and the manager shows zero rows for it.
 - **SC-006**: Outside the spawn window, the spawn tool is in the model's tool set zero times. After a turn that ends with no spawn call and no mode question, the tool is gone in 100% of runs.
 - **SC-007**: The package test gate and the omp test suite pass with zero unexpected results.

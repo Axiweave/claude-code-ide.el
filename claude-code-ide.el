@@ -2802,29 +2802,37 @@ HOST that ENTRY came from.  The first rule that matches wins:
     t)
    (t claude-code-ide-switch-on-spawn)))
 
-(defun claude-code-ide--attach-spawned-entry (host name sessions)
+(defun claude-code-ide--attach-spawned-entry (host name sessions &optional parent)
   "Attach the entry NAME from SESSIONS, a zmx listing of HOST.
+With PARENT, attach NAME only when its `cci-parent' label is PARENT.
 Then switch to it when `claude-code-ide--spawn-switch-p' allows it.
 Log a missing entry or an error instead of signaling."
   (condition-case err
-      (if-let* ((entries (seq-filter (lambda (entry)
-                                       (equal (plist-get entry :name) name))
-                                     sessions)))
+      (if-let* ((entries (seq-filter
+                          (lambda (entry)
+                            (and (equal (plist-get entry :name) name)
+                                 (or (null parent)
+                                     (equal (claude-code-ide--zmx-label entry "cci-parent")
+                                            parent))))
+                          sessions)))
           (progn
             (claude-code-ide--attach-zmx-entries entries)
             (when-let* (((claude-code-ide--spawn-switch-p (car entries) host name sessions))
                         (session (claude-code-ide--live-session-for-target host name)))
               (claude-code-ide-manager-switch-to-session
                (claude-code-ide-session-id session))))
-        (claude-code-ide-log "Spawned session %s is not an unattached zmx session" name))
+        (claude-code-ide-log "Spawned session %s is not an unattached zmx session%s"
+                             name (if parent (format " with parent %s" parent) "")))
     (error
      (claude-code-ide-log "Failed to adopt spawned session %s: %s"
                           name (error-message-string err)))))
 
-(defun claude-code-ide--adopt-spawned-session (host name &optional on-done)
+(defun claude-code-ide--adopt-spawned-session (host name &optional on-done parent)
   "Attach the Sibling Session NAME that a Session on HOST announced.
 A nil HOST means the local zmx server.  A remote HOST must be in
-`claude-code-ide-remote-hosts'.  This runs from a timer, so log every
+`claude-code-ide-remote-hosts'.  With PARENT, the zmx name of the
+announcing Session, attach NAME only when its `cci-parent' label is
+PARENT.  This runs from a timer, so log every
 failure instead of signaling.  Call ON-DONE, when non-nil, with no
 argument exactly once after the adopt ends, with or without success."
   (let ((done (or on-done #'ignore)))
@@ -2832,7 +2840,7 @@ argument exactly once after the adopt ends, with or without success."
         (cond
          ((null host)
           (claude-code-ide--attach-spawned-entry
-           nil name (claude-code-ide--zmx-adoptable-sessions))
+           nil name (claude-code-ide--zmx-adoptable-sessions) parent)
           (funcall done))
          ((not (member host claude-code-ide-remote-hosts))
           (message "Ignored spawned session %s: host %s is not in `claude-code-ide-remote-hosts'"
@@ -2841,7 +2849,7 @@ argument exactly once after the adopt ends, with or without success."
          (t
           (let ((callback (claude-code-ide--remote-discovery-callback
                            (lambda (sessions)
-                             (claude-code-ide--attach-spawned-entry host name sessions)))))
+                             (claude-code-ide--attach-spawned-entry host name sessions parent)))))
             (claude-code-ide-zmx-discover-remote
              host (lambda (outcome)
                     (unwind-protect (funcall callback outcome)
