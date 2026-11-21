@@ -703,6 +703,7 @@ Otherwise, if multiple sessions exist, prompt for selection."
   "Copy a detail of the manager row at point."
   [["Copy Row Detail"
     ("y" "Path" claude-code-ide-manager-copy-path-at-point)
+    ("b" "Branch" claude-code-ide-manager-copy-branch-at-point)
     ("z" "Zmx name" claude-code-ide-manager-copy-zmx-name-at-point)]])
 
 ;;;###autoload (autoload 'claude-code-ide-manager-remote-worktree-menu "claude-code-ide-transient" "Open, create, or show results for a remote Worktree." t)

@@ -2724,6 +2724,19 @@ When STATE-LOADED-P is non-nil, do not reload persisted state."
     (kill-new zmx-name)
     (message "Copied zmx name: %s" zmx-name)))
 
+(defun claude-code-ide-manager-copy-branch-at-point ()
+  "Copy the full branch name of the row at point to the kill ring.
+The name keeps any prefix that `claude-code-ide-manager-hide-branch-prefix'
+hides in the row label."
+  (interactive)
+  (let* ((item (or (claude-code-ide-manager--item-at-point)
+                   (user-error "No session row at point")))
+         (branch (or (plist-get (claude-code-ide-manager-item-group-metadata item)
+                                :branch)
+                     (user-error "Row has no branch"))))
+    (kill-new branch)
+    (message "Copied branch: %s" branch)))
+
 (defun claude-code-ide-manager--show-point-path ()
   "Show the current row's full path in the echo area.
 This mirrors mouse hover text for keyboard navigation in the manager."

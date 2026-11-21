@@ -2007,7 +2007,7 @@ mode re-inserts the remote project line's indentation without properties."
               #'claude-code-ide-manager-rename-at-point)))
 
 (ert-deftest claude-code-ide-test-manager-copy-menu-yanks-path-and-zmx-name ()
-  "Manager mode copies the row path on `y y' and the zmx name on `y z'."
+  "Manager copy menu: `y y' path, `y b' full branch, `y z' zmx name."
   (should (eq (lookup-key claude-code-ide-manager-mode-map (kbd "y"))
               #'claude-code-ide-manager-copy-menu))
   (should (eq (plist-get (claude-code-ide-tests--transient-suffix-plist
@@ -2018,6 +2018,10 @@ mode re-inserts the remote project line's indentation without properties."
                           'claude-code-ide-manager-copy-menu "z")
                          :command)
               #'claude-code-ide-manager-copy-zmx-name-at-point))
+  (should (eq (plist-get (claude-code-ide-tests--transient-suffix-plist
+                          'claude-code-ide-manager-copy-menu "b")
+                         :command)
+              #'claude-code-ide-manager-copy-branch-at-point))
   (claude-code-ide-tests--reset-manager-state)
   (setq claude-code-ide-manager--items
         (list (make-claude-code-ide-manager-item
@@ -2025,6 +2029,7 @@ mode re-inserts the remote project line's indentation without properties."
                :display-name "zmx-row"
                :directory "/tmp/zmx-row/"
                :zmx-name "cci-zmx-row"
+               :group-metadata '(:branch "feat/zmx-row")
                :order-key 1
                :live-p t)
               (make-claude-code-ide-manager-item
@@ -2041,8 +2046,22 @@ mode re-inserts the remote project line's indentation without properties."
       (should (equal (current-kill 0) "/tmp/zmx-row/"))
       (claude-code-ide-manager-copy-zmx-name-at-point)
       (should (equal (current-kill 0) "cci-zmx-row"))
+      ;; Invariant: the copy is the raw `:branch', whatever the label hides.
+      (let ((item (car claude-code-ide-manager--items)))
+        (dolist (branch (append '("main" "feat/" "a/b/c")
+                                (mapcar (lambda (p) (concat p "x"))
+                                        claude-code-ide-manager-hidden-branch-prefixes)
+                                claude-code-ide-manager-hidden-branch-prefixes))
+          (setf (claude-code-ide-manager-item-group-metadata item)
+                (list :branch branch))
+          (dolist (hide '(nil t))
+            (let ((claude-code-ide-manager-hide-branch-prefix hide))
+              (claude-code-ide-manager-copy-branch-at-point))
+            (should (equal (current-kill 0) branch)))))
       (claude-code-ide-manager--move-point-to-session-key "plain-row")
       (should-error (claude-code-ide-manager-copy-zmx-name-at-point)
+                    :type 'user-error)
+      (should-error (claude-code-ide-manager-copy-branch-at-point)
                     :type 'user-error)
       (goto-char (point-max))
       (should-error (claude-code-ide-manager-copy-path-at-point)
