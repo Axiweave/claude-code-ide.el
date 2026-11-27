@@ -28040,6 +28040,51 @@ result arrives never has that result applied to the row now at its key."
              (kill-buffer buffer)))
          (list terminal view focus))))))
 
+(ert-deftest claude-code-ide-test-remote-project-view-skips-narrow-agent-window ()
+  "A narrow Agent window skips the companion with a non-nil result.
+The result must be non-nil so a switch does not start a second prepare
+that meets the same width.  An existing view window is not refused."
+  (save-window-excursion
+    (let ((claude-code-ide-remote-hosts '("host-a"))
+          (claude-code-ide-remote-project-view-hosts '("host-a"))
+          (claude-code-ide-remote-project--intents (make-hash-table :test #'equal))
+          (claude-code-ide-manager--layouts (make-hash-table :test #'equal))
+          (claude-code-ide-manager--current-session-key "session-a")
+          (terminal (generate-new-buffer " *remote-narrow-terminal*"))
+          (view (generate-new-buffer " *remote-narrow-view*"))
+          recorded)
+      (unwind-protect
+          (cl-letf (((symbol-function 'claude-code-ide-manager--session-host)
+                     (lambda (_session-id) "host-a"))
+                    ((symbol-function 'claude-code-ide-manager--session-directory)
+                     (lambda (_) "/work/"))
+                    ((symbol-function 'claude-code-ide-manager--session-buffer)
+                     (lambda (_session-id) terminal))
+                    ((symbol-function 'claude-code-ide-remote-project-record-display)
+                     (lambda (&rest args) (setq recorded args))))
+            (delete-other-windows)
+            (set-window-buffer (selected-window) terminal)
+            (claude-code-ide-remote-project--intent-for "session-a" "host-a" terminal)
+            (claude-code-ide-manager--set-remote-project-frame-intent
+             "session-a" terminal nil nil)
+            (let* ((window (selected-window))
+                   (claude-code-ide-manager-companion-min-width
+                    (1+ (window-total-width window))))
+              (should (eq 'skipped
+                          (claude-code-ide-manager--display-remote-project-view
+                           "session-a" terminal (selected-frame) view)))
+              (should (equal (window-list) (list window)))
+              (should-not recorded)
+              ;; A view already on screen is adopted, whatever the width.
+              (set-window-buffer (split-window window nil 'right) view)
+              (should (eq t (claude-code-ide-manager--display-remote-project-view
+                             "session-a" terminal (selected-frame) view)))
+              (should recorded)))
+        (mapc (lambda (buffer)
+                (when (buffer-live-p buffer)
+                  (kill-buffer buffer)))
+              (list terminal view))))))
+
 (ert-deftest claude-code-ide-test-remote-project-completion-admission-is-frame-local ()
   "Completion uses the target frame's Session and attachment intent."
   (let* ((frame-a 'frame-a)

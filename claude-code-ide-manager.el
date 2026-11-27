@@ -5249,7 +5249,10 @@ shell."
     (session-key attachment frame view-buffer &optional request)
   "Display the captured companion VIEW-BUFFER without changing keyboard focus.
 REQUEST identifies SESSION-KEY's exact ATTACHMENT and layout on FRAME.
-A replay uses FRAME's current request.  Adopt a shell only after display."
+A replay uses FRAME's current request.  Adopt a shell only after display.
+Return t once displayed, or `skipped' when the Agent window is narrower
+than `claude-code-ide-manager-companion-min-width'.  A skip is final:
+preparing the view again would meet the same width."
   (when (frame-live-p frame)
     (let* ((request
             (or request
@@ -5266,38 +5269,46 @@ A replay uses FRAME's current request.  Adopt a shell only after display."
                                   (claude-code-ide-manager--owned-companion-shell session-key)))))
                  (claude-code-ide-manager--remote-layout-request-current-p
                   session-key attachment frame request))
-        (condition-case err
-            (let ((view-window
-                   (or (get-buffer-window view-buffer frame)
-                       (let ((terminal-window (get-buffer-window attachment frame)))
-                         (unless (and (window-live-p terminal-window)
-                                      (not (window-parameter terminal-window 'window-side)))
-                           (user-error "The Agent has no ordinary window for its companion"))
-                         (unless (claude-code-ide-manager--companion-fits-p terminal-window)
-                           (user-error "The Agent window is narrower than %d columns"
-                                       claude-code-ide-manager-companion-min-width))
-                         (setq created-window
-                               (split-window terminal-window nil
-                                             (plist-get request :companion-side)))))))
-              (unless (claude-code-ide-manager--remote-layout-request-current-p
-                       session-key attachment frame request)
-                (user-error "The layout changed before companion display"))
-              (when created-window
-                (set-window-buffer view-window view-buffer))
-              (unless (claude-code-ide-manager--remote-layout-request-current-p
-                       session-key attachment frame request)
-                (user-error "The layout changed before companion adoption"))
-              (claude-code-ide-manager--record-remote-project-display
-               session-key attachment frame view-buffer view-window)
-              (setq displayed t))
-          (error
-           (when (window-live-p created-window)
-             (delete-window created-window))
-           (message "Cannot display companion: %s. Press R to retry%s"
-                    (error-message-string err)
-                    (if (and shell-p (buffer-live-p view-buffer))
-                        (format ". The ordinary shell remains in %s" (buffer-name view-buffer))
-                      "")))))
+        (if-let* (((not (get-buffer-window view-buffer frame)))
+                  (terminal-window (get-buffer-window attachment frame))
+                  ((not (claude-code-ide-manager--companion-fits-p terminal-window))))
+            (progn
+              (message "Agent window narrower than %d columns: no companion shown%s"
+                       claude-code-ide-manager-companion-min-width
+                       (if (and shell-p (buffer-live-p view-buffer))
+                           (format ". The ordinary shell remains in %s"
+                                   (buffer-name view-buffer))
+                         ""))
+              (setq displayed 'skipped))
+          (condition-case err
+              (let ((view-window
+                     (or (get-buffer-window view-buffer frame)
+                         (let ((terminal-window (get-buffer-window attachment frame)))
+                           (unless (and (window-live-p terminal-window)
+                                        (not (window-parameter terminal-window 'window-side)))
+                             (user-error "The Agent has no ordinary window for its companion"))
+                           (setq created-window
+                                 (split-window terminal-window nil
+                                               (plist-get request :companion-side)))))))
+                (unless (claude-code-ide-manager--remote-layout-request-current-p
+                         session-key attachment frame request)
+                  (user-error "The layout changed before companion display"))
+                (when created-window
+                  (set-window-buffer view-window view-buffer))
+                (unless (claude-code-ide-manager--remote-layout-request-current-p
+                         session-key attachment frame request)
+                  (user-error "The layout changed before companion adoption"))
+                (claude-code-ide-manager--record-remote-project-display
+                 session-key attachment frame view-buffer view-window)
+                (setq displayed t))
+            (error
+             (when (window-live-p created-window)
+               (delete-window created-window))
+             (message "Cannot display companion: %s. Press R to retry%s"
+                      (error-message-string err)
+                      (if (and shell-p (buffer-live-p view-buffer))
+                          (format ". The ordinary shell remains in %s" (buffer-name view-buffer))
+                        ""))))))
       (when (window-live-p selected) (select-window selected))
       displayed)))
 
