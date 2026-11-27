@@ -191,6 +191,19 @@ Changing this option does not change saved layouts or running shells."
                  (const :tag "Dired right" dired-right))
   :group 'claude-code-ide-manager)
 
+(defcustom claude-code-ide-manager-companion-min-width nil
+  "Minimum Agent window width for an automatic companion split.
+When the Agent window is narrower, the layout shows the Agent alone
+and opens no Magit, Dired, or shell companion.  Nil always splits."
+  :type '(choice (const :tag "Always split" nil) integer)
+  :group 'claude-code-ide-manager)
+
+(defun claude-code-ide-manager--companion-fits-p (window)
+  "Return non-nil when WINDOW is wide enough to split for a companion."
+  (or (null claude-code-ide-manager-companion-min-width)
+      (>= (window-total-width window)
+          claude-code-ide-manager-companion-min-width)))
+
 (defconst claude-code-ide-manager--layout-presets
   '((magit-left git left) (magit-right git right)
     (shell-left shell left) (shell-right shell right)
@@ -5260,6 +5273,9 @@ A replay uses FRAME's current request.  Adopt a shell only after display."
                          (unless (and (window-live-p terminal-window)
                                       (not (window-parameter terminal-window 'window-side)))
                            (user-error "The Agent has no ordinary window for its companion"))
+                         (unless (claude-code-ide-manager--companion-fits-p terminal-window)
+                           (user-error "The Agent window is narrower than %d columns"
+                                       claude-code-ide-manager-companion-min-width))
                          (setq created-window
                                (split-window terminal-window nil
                                              (plist-get request :companion-side)))))))
@@ -5311,9 +5327,14 @@ A replay uses FRAME's current request.  Adopt a shell only after display."
       (delete-other-windows)
       (setq window (selected-window))
       (set-window-buffer window session-buffer)
-      (if remote
-          (claude-code-ide-manager--set-remote-project-frame-intent
-           session-key session-buffer nil nil nil request)
+      (cond
+       (remote
+        (claude-code-ide-manager--set-remote-project-frame-intent
+         session-key session-buffer nil nil nil request))
+       ((not (claude-code-ide-manager--companion-fits-p window))
+        (message "Window narrower than %d columns: no companion opened"
+                 claude-code-ide-manager-companion-min-width))
+       (t
         (let (companion-window)
           (condition-case err
               (progn
@@ -5326,7 +5347,7 @@ A replay uses FRAME's current request.  Adopt a shell only after display."
              (when (window-live-p companion-window)
                (delete-window companion-window))
              (message "Cannot open companion: %s. Press R to retry"
-                      (error-message-string err)))))))
+                      (error-message-string err))))))))
     (let ((layout (list :preset (plist-get request :preset)
                         :companion-kind (plist-get request :companion-kind)
                         :captured-at (float-time)))

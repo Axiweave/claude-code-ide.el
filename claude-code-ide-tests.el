@@ -9903,6 +9903,34 @@ switch keeps the filter, and no process starts."
                 (kill-buffer buffer)))
             (list session-buffer status-buffer)))))
 
+(ert-deftest claude-code-ide-test-manager-default-layout-companion-min-width ()
+  "Test the default layout splits only when the Agent window reaches the minimum."
+  (claude-code-ide-tests--reset-manager-state)
+  (let ((session-buffer (get-buffer-create "*cc-session*"))
+        (status-buffer (get-buffer-create "*cc-status*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'claude-code-ide--get-session-buffer)
+                   (lambda (_directory) session-buffer))
+                  ((symbol-function 'magit-status-setup-buffer)
+                   (lambda (_directory) status-buffer)))
+          ;; CASE is (MIN-WIDTH-OFFSET . SPLIT-EXPECTED); nil means no minimum.
+          (dolist (case '((nil . t) (0 . t) (1 . nil)))
+            (delete-other-windows)
+            (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+            (let ((claude-code-ide-manager-companion-min-width
+                   (and (car case)
+                        (+ (window-total-width
+                            (claude-code-ide-manager--content-window))
+                           (car case)))))
+              (claude-code-ide-manager--build-default-layout "/tmp/project-a")
+              (should (get-buffer-window session-buffer))
+              (should (eq (cdr case)
+                          (and (get-buffer-window status-buffer) t))))))
+      (mapc (lambda (buffer)
+              (when (buffer-live-p buffer)
+                (kill-buffer buffer)))
+            (list session-buffer status-buffer)))))
+
 
 (ert-deftest claude-code-ide-test-manager-switch-from-sidebar-builds-default-layout ()
   "Test switching from the manager sidebar can build the default layout."
